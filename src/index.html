@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Background Remover</title>
+<link rel="artifact-thumbnail" href="thumb.png">
+<meta property="og:image" content="thumb.png">
+<meta name="claude:search" content="A background remover: drop, pick or paste a photo and an AI model running in your own browser cuts out the subject and makes the background transparent. A before-and-after slider compares the result, and you can swap in white, black, a custom colour or a blurred backdrop before downloading a PNG or copying it. Works like a remove.bg style cutout tool, with nothing uploaded to a server.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a precise, quiet tool — the photo is the hero, chrome stays out of the way.
+   IDEA: a light table with a cutting mat: the image sits on a transparency checkerboard.
+   PICTURE: the before/after slider itself, large, the drop zone until an image arrives.
+   COLOUR and TYPE: graphite ground, white mat, one coral accent #ff5a3c; Outfit titles, Inter body.
+   LAYOUT: modest title row, stage fills the screen, controls in one row under it; stacks below 600px. */
+:root{color-scheme:light dark;--bg:light-dark(#eceae6,#141416);--panel:light-dark(#ffffff,#1e1f23);--ink:light-dark(#17181b,#f1f1f3);--mute:light-dark(#5d6068,#a2a5ad);--line:light-dark(#d9d6d0,#2f3137);--acc:#ff5a3c;--accInk:#fff;--chk1:light-dark(#ffffff,#2a2b30);--chk2:light-dark(#e4e2de,#222327)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;min-height:100vh}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;padding:28px max(5vw,16px) 8px;max-width:1240px;margin:auto}
+h1{font:700 clamp(28px,4vw,40px)/1.05 Outfit,sans-serif;margin:0;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:0}
+main{max-width:1240px;margin:auto;padding:12px max(5vw,16px) 40px}
+.checker{background-color:var(--chk1);background-image:conic-gradient(var(--chk2) 25%,transparent 0 50%,var(--chk2) 0 75%,transparent 0);background-size:22px 22px}
+
+#drop{display:grid;place-items:center;align-content:center;text-align:center;gap:14px;min-height:min(62vh,560px);border-radius:18px;border:2px dashed var(--line);padding:32px 20px;position:relative;transition:border-color .2s,transform .2s}
+body.over #drop{border-color:var(--acc);transform:scale(.995)}
+#drop svg{width:min(240px,50vw);height:auto}
+#drop h2{font:600 24px/1.2 Outfit,sans-serif;margin:0}
+#drop p{margin:0;color:var(--mute)}
+.btn{font:600 16px Inter,sans-serif;min-height:44px;padding:0 20px;border-radius:999px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:var(--accInk)}
+.btn:focus-visible,.sw:focus-visible,#handle:focus-visible,.thumb:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn:hover{filter:brightness(1.05)}
+kbd{font:500 13px Inter,sans-serif;border:1px solid var(--line);border-radius:5px;padding:1px 6px;background:var(--panel)}
+#pick{position:absolute;width:1px;height:1px;opacity:0}
+
+#stage{display:none}
+#stage.has{display:block}
+#stage.has~#drop,body:has(#stage.has) #drop{display:none}
+.mat{background:var(--panel);border-radius:18px;padding:clamp(10px,2vw,22px);display:grid;place-items:center;box-shadow:0 1px 0 var(--line),0 20px 40px -24px rgb(0 0 0/.35)}
+#cmp{--x:50%;position:relative;display:inline-block;border-radius:8px;overflow:hidden;touch-action:none;cursor:ew-resize;user-select:none;max-width:100%}
+#cmp img{display:block;max-width:100%;max-height:min(68vh,720px);width:auto;height:auto;pointer-events:none}
+#before{position:relative}
+#afterWrap{position:absolute;inset:0;clip-path:inset(0 0 0 var(--x))}
+#afterWrap .base{position:absolute;inset:0}
+#cmp[data-bg=none] .base{background-color:var(--chk1);background-image:conic-gradient(var(--chk2) 25%,transparent 0 50%,var(--chk2) 0 75%,transparent 0);background-size:22px 22px}
+#cmp:not([data-bg=none]):not([data-bg=blur]) .base{background:var(--fill)}
+#cmp[data-bg=blur] .base{background:var(--blursrc) center/cover;filter:blur(14px);transform:scale(1.08)}
+#after{position:absolute;inset:0;width:100%!important;height:100%!important;max-height:none!important}
+#handle{position:absolute;top:0;bottom:0;left:var(--x);width:44px;margin-left:-22px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:ew-resize}
+#handle::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px rgb(0 0 0/.25)}
+#handle span{position:relative;width:38px;height:38px;border-radius:50%;background:#fff;color:#17181b;display:grid;place-items:center;box-shadow:0 2px 10px rgb(0 0 0/.3);font:700 14px Inter}
+.tag{position:absolute;top:10px;font:600 13px Inter;padding:3px 10px;border-radius:999px;background:rgb(0 0 0/.55);color:#fff;pointer-events:none}
+.tag.l{left:10px}.tag.r{right:10px}
+#cmp.pending{cursor:progress}
+#cmp.pending #afterWrap,#cmp.pending #handle,#cmp.pending .tag{display:none}
+#cmp.pending::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgb(255 255 255/.35) 50%,transparent 70%) 0 0/250% 100%;animation:sweep 1.6s linear infinite}
+@keyframes sweep{to{background-position:-250% 0}}
+@media (prefers-reduced-motion:reduce){#cmp.pending::after{animation:none;background:rgb(255 255 255/.18)}}
+
+.statusRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:14px 2px 0;min-height:28px}
+#status{margin:0;color:var(--mute)}
+#bar{flex:1 1 200px;height:6px;border-radius:9px;background:var(--line);overflow:hidden;max-width:360px}
+#barFill{height:100%;width:0;background:var(--acc);transition:width .2s}
+
+#controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px 24px;margin-top:18px}
+.group{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.lbl{font-weight:600;font-size:14px;color:var(--mute);margin-right:4px}
+.sw{width:44px;height:44px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0;position:relative;display:grid;place-items:center}
+.sw[aria-pressed=true]{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 30%,transparent)}
+.sw.t{background-size:12px 12px}
+.sw .dot{width:26px;height:26px;border-radius:50%;background:conic-gradient(#ff5a3c,#ffd23c,#3cd28a,#3c8cff,#b43cff,#ff5a3c)}
+#color{position:absolute;inset:0;opacity:0;pointer-events:none}
+#note{flex-basis:100%;margin:0;color:var(--mute);font-size:14px;min-height:22px;text-align:right}
+#strip{display:flex;gap:10px;overflow-x:auto;margin-top:18px;padding:4px 2px}
+.thumb{flex:none;width:76px;height:76px;border-radius:10px;border:2px solid var(--line);padding:4px;cursor:pointer;background-color:var(--chk1);background-image:conic-gradient(var(--chk2) 25%,transparent 0 50%,var(--chk2) 0 75%,transparent 0);background-size:12px 12px}
+.thumb.on{border-color:var(--acc)}
+.thumb img{width:100%;height:100%;object-fit:contain}
+.fine{color:var(--mute);font-size:14px;margin:28px 2px 0;max-width:70ch}
+body.working .btn{opacity:.6;pointer-events:none}
+@media(max-width:600px){.btn{white-space:nowrap;padding:0 14px}.sw{width:40px;height:40px}.group{gap:8px}#controls{flex-direction:column;align-items:stretch}#note{text-align:left}.group.out .btn{flex:1;justify-content:center}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Background remover</h1>
+  <p class="sub">Cut the subject out of any photo. It runs in your browser — nothing is uploaded.</p>
+</header>
+<main>
+  <section id="stage">
+    <div class="mat">
+      <div id="cmp" data-bg="none">
+        <img id="before" alt="Original image">
+        <div id="afterWrap"><div class="base"></div><img id="after" alt="Image with background removed"></div>
+        <span class="tag l">Original</span><span class="tag r">Cut out</span>
+        <button id="handle" role="slider" aria-label="Compare original and result" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span>⇆</span></button>
+      </div>
+    </div>
+    <div class="statusRow"><p id="status" aria-live="polite"></p><div id="bar" hidden><div id="barFill"></div></div></div>
+    <div id="controls" hidden>
+      <div class="group" role="group" aria-label="Background">
+        <span class="lbl">Background</span>
+        <button class="sw t checker" data-bg="none" aria-pressed="true" title="Transparent" aria-label="Transparent"></button>
+        <button class="sw" data-bg="#ffffff" style="background:#fff" title="White" aria-label="White"></button>
+        <button class="sw" data-bg="#000000" style="background:#000" title="Black" aria-label="Black"></button>
+        <button class="sw" data-bg="blur" title="Blurred original" aria-label="Blurred original" style="background:linear-gradient(135deg,#9bb7d4,#c8b29a);filter:saturate(.8)"></button>
+        <button class="sw" data-bg="custom" title="Pick a colour" aria-label="Pick a colour"><span class="dot" id="customDot"></span><input type="color" id="color" value="#4f7cff" tabindex="-1" aria-hidden="true"></button>
+      </div>
+      <div class="group out">
+        <button class="btn" id="again">New image</button>
+        <button class="btn" id="copy">Copy</button>
+        <button class="btn primary" id="dl">Download</button>
+      </div>
+      <p id="note" aria-live="polite"></p>
+    </div>
+    <div id="strip" hidden aria-label="Earlier images"></div>
+  </section>
+
+  <label id="drop" for="pick">
+    <svg viewBox="0 0 240 150" aria-hidden="true">
+      <defs><pattern id="ck" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="var(--chk1)"/><rect width="8" height="8" fill="var(--chk2)"/><rect x="8" y="8" width="8" height="8" fill="var(--chk2)"/></pattern></defs>
+      <rect x="20" y="14" width="200" height="124" rx="12" fill="#7a93b8"/>
+      <path d="M20 108 L80 64 L120 92 L160 58 L220 100 V126 a12 12 0 0 1-12 12 H32 a12 12 0 0 1-12-12z" fill="#55708f"/>
+      <circle cx="180" cy="40" r="12" fill="#ffd36b"/>
+      <rect x="120" y="14" width="100" height="124" fill="url(#ck)"/>
+      <path d="M120 14 H208 a12 12 0 0 1 12 12 V126 a12 12 0 0 1-12 12 H120z" fill="url(#ck)"/>
+      <g><circle cx="120" cy="62" r="20" fill="#ff5a3c"/><path d="M84 138 c4-30 18-44 36-44 s32 14 36 44z" fill="#ff5a3c"/><path d="M120 42 a20 20 0 0 1 0 40z M120 94 c18 0 32 14 36 44 H120z" fill="#000" opacity=".12"/></g>
+      <line x1="120" y1="6" x2="120" y2="146" stroke="#fff" stroke-width="3"/>
+    </svg>
+    <h2>Drop a photo here</h2>
+    <p>or <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste one. JPG, PNG or WebP.</p>
+    <span class="btn primary" aria-hidden="true">Choose an image</span>
+    <input type="file" id="pick" accept="image/*">
+  </label>
+
+  <p class="fine">The first cut-out downloads a ~90 MB AI model into your browser; after that it's cached and each image takes a few seconds. Works best on people, products and animals with a clear subject. Uses the open-source IMG.LY background-removal model.</p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

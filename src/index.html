@@ -6,7 +6,7 @@
 <title>Background Remover</title>
 <link rel="artifact-thumbnail" href="thumb.png">
 <meta property="og:image" content="thumb.png">
-<meta name="claude:search" content="A background remover: drop, pick or paste a photo and an AI model running in your own browser cuts out the subject and makes the background transparent. A before-and-after slider compares the result, and you can swap in white, black, a custom colour or a blurred backdrop before downloading a PNG or copying it. Works like a remove.bg style cutout tool, with nothing uploaded to a server.">
+<meta name="claude:search" content="A background remover: drop, pick or paste a photo and an AI model running in your own browser cuts out the subject and makes the background transparent. A logo mode removes a solid background colour from flat graphics with tolerance and edge-softness sliders. A before-and-after slider compares the result, and you can swap in white, black, a custom colour or a blurred backdrop before downloading a PNG or copying it. Works like a remove.bg style cutout tool, with nothing uploaded to a server.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -82,6 +82,27 @@ kbd{font:500 13px Inter,sans-serif;border:1px solid var(--line);border-radius:5p
 .thumb img{width:100%;height:100%;object-fit:contain}
 .fine{color:var(--mute);font-size:14px;margin:28px 2px 0;max-width:70ch}
 body.working .btn{opacity:.6;pointer-events:none}
+.modes{display:inline-flex;gap:4px;padding:4px;border-radius:14px;background:var(--panel);border:1px solid var(--line);margin:0 0 14px;max-width:100%}
+.mode{font:600 15px Inter,sans-serif;color:var(--mute);background:none;border:0;border-radius:10px;padding:8px 16px;min-height:44px;cursor:pointer;text-align:left;display:grid;line-height:1.25}
+.mode small{font-weight:400;font-size:13px}
+.mode[aria-checked=true]{background:var(--ink);color:var(--bg)}
+.mode:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#hint{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 2px 0;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--acc) 12%,var(--panel));font-size:15px}
+#hint .btn{min-height:36px;padding:0 14px;font-size:14px}
+#logoCtl{display:flex;flex-wrap:wrap;align-items:center;gap:14px 28px;margin-top:16px;padding:16px 18px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+#logoCtl .lbl{margin:0}
+.keyBox{display:flex;align-items:center;gap:10px;position:relative}
+#keySw{width:44px;height:44px;border-radius:10px;border:2px solid var(--line);cursor:pointer;padding:0}
+#keyInput{position:absolute;left:0;top:0;width:44px;height:44px;opacity:0;pointer-events:none}
+#eyedrop[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+.rng{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;min-width:220px;flex:1 1 220px}
+.rng output{font:600 14px Inter;min-width:2ch;text-align:right;color:var(--mute)}
+input[type=range]{accent-color:var(--acc);width:100%;min-height:32px}
+.chk{display:flex;align-items:center;gap:8px;font-size:15px;cursor:pointer;min-height:44px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.linkbtn{background:none;border:0;color:var(--mute);font:500 14px Inter;text-decoration:underline;cursor:pointer;min-height:44px}
+#cmp.picking{cursor:crosshair}
+#cmp.picking #afterWrap,#cmp.picking #handle{display:none}
 @media(max-width:600px){.btn{white-space:nowrap;padding:0 14px}.sw{width:40px;height:40px}.group{gap:8px}#controls{flex-direction:column;align-items:stretch}#note{text-align:left}.group.out .btn{flex:1;justify-content:center}}
 </style>
 </head>
@@ -91,6 +112,10 @@ body.working .btn{opacity:.6;pointer-events:none}
   <p class="sub">Cut the subject out of any photo. It runs in your browser — nothing is uploaded.</p>
 </header>
 <main>
+  <div class="modes" role="radiogroup" aria-label="What kind of image is it?">
+    <button class="mode" role="radio" data-mode="photo" aria-checked="true">Photo<small>people, products, pets</small></button>
+    <button class="mode" role="radio" data-mode="logo" aria-checked="false">Logo or graphic<small>flat colours, text, icons</small></button>
+  </div>
   <section id="stage">
     <div class="mat">
       <div id="cmp" data-bg="none">
@@ -101,6 +126,19 @@ body.working .btn{opacity:.6;pointer-events:none}
       </div>
     </div>
     <div class="statusRow"><p id="status" aria-live="polite"></p><div id="bar" hidden><div id="barFill"></div></div></div>
+    <div id="hint" hidden>This looks like a logo or flat graphic. Logo mode usually gives crisper edges. <button class="btn" id="tryLogo">Try logo mode</button></div>
+    <div id="logoCtl" hidden>
+      <div class="keyBox">
+        <span class="lbl">Remove colour</span>
+        <button id="keySw" aria-label="Change the colour to remove"></button>
+        <input type="color" id="keyInput" tabindex="-1" aria-hidden="true">
+        <button class="btn" id="eyedrop" aria-pressed="false">Pick from image</button>
+      </div>
+      <label class="rng"><span class="lbl">Tolerance</span><input type="range" id="tol" min="0" max="60" step="1"><output id="tolOut"></output></label>
+      <label class="rng"><span class="lbl">Edge softness</span><input type="range" id="soft" min="0" max="40" step="1"><output id="softOut"></output></label>
+      <label class="chk"><input type="checkbox" id="edgesOnly"> Keep enclosed areas (only remove from the edges in)</label>
+      <button class="linkbtn" id="resetLogo">Reset</button>
+    </div>
     <div id="controls" hidden>
       <div class="group" role="group" aria-label="Background">
         <span class="lbl">Background</span>
@@ -137,7 +175,7 @@ body.working .btn{opacity:.6;pointer-events:none}
     <input type="file" id="pick" accept="image/*">
   </label>
 
-  <p class="fine">The first cut-out downloads a ~90 MB AI model into your browser; after that it's stored on your device, so later visits start straight away and each image takes a few seconds. Works best on people, products and animals with a clear subject. Uses the open-source IMG.LY background-removal model.</p>
+  <p class="fine">The first cut-out downloads a ~90 MB AI model into your browser; after that it's stored on your device, so later visits start straight away and each image takes a few seconds. Photo mode works best on people, products and animals with a clear subject, and uses the open-source IMG.LY background-removal model. Logo mode needs no download: it removes one background colour, so it suits logos, text, icons and screenshots on a plain background.</p>
 </main>
 <script src="app.js"></script>
 </body>

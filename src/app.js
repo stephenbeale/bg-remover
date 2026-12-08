@@ -1,6 +1,11 @@
 import { removeBackground } from "@imgly/background-removal";
 
-// Model chunks are stored as base64 .txt files (the host only serves text-ish types); decode on fetch.
+// Model chunks are stored as base64 .txt files (some hosts only serve text-ish types).
+// On first load each chunk is fetched, decoded to bytes and saved in Cache Storage, so
+// later visits read the decoded model straight from disk: no network, no decoding.
+// Chunk names are content hashes, so a cached chunk never goes stale.
+const MODEL_CACHE = "bg-remover-model-v1";
+const CHUNK_RE = /\/data\/([0-9a-f]{64})\.txt(\?|$)/;
 {
   const realFetch = window.fetch.bind(window);
   const decode = (s) => {
@@ -9,15 +14,45 @@ import { removeBackground } from "@imgly/background-removal";
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
   };
+  const openCache = async () => {
+    try { return self.caches ? await caches.open(MODEL_CACHE) : null; } catch { return null; }
+  };
+  const asResponse = (bytes) => new Response(bytes, {
+    status: 200,
+    headers: { "Content-Type": "application/octet-stream", "Content-Length": String(bytes.byteLength) },
+  });
   window.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input.url || String(input);
-    if (/\/data\/[0-9a-f]{64}\.txt(\?|$)/.test(url)) {
-      const res = await realFetch(input, init);
-      if (!res.ok) return res;
-      const bytes = decode((await res.text()).trim());
-      return new Response(bytes, { status: 200, headers: { "Content-Type": "application/octet-stream", "Content-Length": String(bytes.length) } });
+    if (!CHUNK_RE.test(url)) return realFetch(input, init);
+    const key = url.split("?")[0];
+    const cache = await openCache();
+    if (cache) {
+      try {
+        const hit = await cache.match(key);
+        if (hit) return hit;
+      } catch {}
     }
-    return realFetch(input, init);
+    const res = await realFetch(input, init);
+    if (!res.ok) return res;
+    const bytes = decode((await res.text()).trim());
+    if (cache) {
+      try { await cache.put(key, asResponse(bytes)); } catch {} // full disk or blocked: just carry on
+    }
+    return asResponse(bytes);
+  };
+
+  // Drop chunks from older models that the current resources.json no longer lists.
+  window.pruneModelCache = async (publicPath) => {
+    try {
+      const cache = await openCache();
+      if (!cache) return;
+      const res = await realFetch(new URL("resources.json", publicPath));
+      const wanted = new Set(Object.values(await res.json()).flatMap((v) => v.chunks.map((c) => c.hash.replace(/\.txt$/, ""))));
+      for (const req of await cache.keys()) {
+        const m = req.url.match(CHUNK_RE);
+        if (!m || !wanted.has(m[1])) await cache.delete(req);
+      }
+    } catch {}
   };
 }
 
@@ -38,7 +73,7 @@ import { removeBackground } from "@imgly/background-removal";
       totals[key] = [cur, total];
       let c = 0, t = 0;
       for (const [a, b] of Object.values(totals)) { c += a; t += b; }
-      setProgress(c / t, `Downloading the model, first time only — ${(c / 1048576).toFixed(0)} of ${(t / 1048576).toFixed(0)} MB`);
+      setProgress(c / t, `Loading the model — ${(c / 1048576).toFixed(0)} of ${(t / 1048576).toFixed(0)} MB (downloaded once, then kept on this device)`);
     },
   };
 
@@ -76,6 +111,7 @@ import { removeBackground } from "@imgly/background-removal";
       item.blob = blob;
       item.out = URL.createObjectURL(blob);
       items.unshift(item);
+      if (items.length === 1) window.pruneModelCache?.(publicPath);
       showItem(item, false);
       status.textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s. Drag the slider to compare.`;
     } catch (e) {
